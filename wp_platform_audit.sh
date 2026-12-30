@@ -108,10 +108,10 @@ for CFG in $(find /home/*/public_html /var/www -maxdepth 3 -name "wp-config.php"
         if [ -n "$UD_LINE" ]; then
             DOM=$(echo "$UD_LINE" | awk -F': ' '{print $1}'); ACCT=$(echo "$UD_LINE" | awk -F': |==' '{print $2}'); PHP_VER=$(echo "$UD_LINE" | awk -F'==' '{print $10}')
             BODY_TMP=$(mktemp /tmp/wp_http_XXXXXX.html)
-            HTTP_CODE=$(curl -skL -o "$BODY_TMP" -w "%{http_code}" --max-time 4 --resolve "${DOM}:443:${IP}" --resolve "${DOM}:80:${IP}" "https://${DOM}/" 2>/dev/null || echo "000")
+            HTTP_CODE=$(curl -skL -o "$BODY_TMP" -w "%{http_code}" --max-time 4 --resolve "${DOM}:443:${IP}" --resolve "${DOM}:80:${IP}" "https://${DOM}/" 2>/dev/null )
             CRIT_HIT=$(grep -E "There has been a critical error on your website|Fatal error:|Parse error:" "$BODY_TMP" 2>/dev/null | head -n 1 || true)
             rm -f "$BODY_TMP"
-            if { [ "$HTTP_CODE" -ge 500 ] 2>/dev/null || [ -n "$CRIT_HIT" ]; } && [ -f "${DIR}/index.php" ]; then
+            if { [ "$HTTP_CODE" -ge 500 ] && [ "$HTTP_CODE" -lt 600 ] 2>/dev/null || [ -n "$CRIT_HIT" ]; } && [ -f "${DIR}/index.php" ]; then
                 PHP_BIN="/opt/cpanel/${PHP_VER}/root/usr/bin/php"; [ ! -x "$PHP_BIN" ] && PHP_BIN=$(command -v php || echo "/usr/bin/php")
                 TRACE=$(timeout 5 sudo -u "$ACCT" "$PHP_BIN" -d display_errors=1 "${DIR}/index.php" 2>&1 | grep -E "Fatal error|Parse error|Uncaught" | sed 's/<[^>]*>//g' | head -n 2 | tr '\n' ' ' | head -c 450 || true)
                 [ -z "$TRACE" ] && TRACE="No CLI stack captured (check ${DIR}/error_log)"
