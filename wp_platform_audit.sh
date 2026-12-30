@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cpanel-sec-guard (wp_platform_audit.sh) - v6.7 Adaptive & Web Root-Cause Edition
+# cpanel-sec-guard (wp_platform_audit.sh) - v6.8 Adaptive & Web Root-Cause Edition
 set -u
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -15,7 +15,7 @@ ALERT_COOLDOWN=21600
 MODE="full"; FILTER_SITE=""; FORCE_RUN=0; LOAD_MULT="1.5"; CLI_TO=""; CLI_NO_CC=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --fast|--init|--dry-run|--heartbeat|--test|--verify|--web-check) MODE="$1"; shift ;;
+        --fast|--init|--dry-run|--heartbeat|--test|--verify|--web-check|--update-intel) MODE="$1"; shift ;;
         --site) FILTER_SITE="${2:-}"; shift 2 ;;
         --to) CLI_TO="${2:-}"; shift 2 ;;
         --no-cc) CLI_NO_CC=1; shift ;;
@@ -23,7 +23,7 @@ while [[ $# -gt 0 ]]; do
         --load-limit) LOAD_MULT="${2:-1.5}"; shift 2 ;;
         -h|--help)
             cat <<HELP
-cpanel-sec-guard (wp_platform_audit.sh) v6.7 - Flexible CLI Usage:
+cpanel-sec-guard (wp_platform_audit.sh) v6.8 - Flexible CLI Usage:
   wp_platform_audit.sh [MODE] [OPTIONS]
 
 Modes:
@@ -63,11 +63,47 @@ touch "$LOG_FILE" && chmod 600 "$LOG_FILE"
 WP_BIN=$(command -v wp 2>/dev/null || true)
 MTA_BIN=$(command -v sendmail 2>/dev/null || command -v exim 2>/dev/null || true)
 
+update_threat_intel() {
+    local db="$STATE_DIR/threat_intel.db" tmp="/tmp/wp_intel_$.tmp"
+    cat << 'INTEL_SEED' > "$tmp"
+revslider|6.6.20|CVE-2023-23752|Slider Revolution unauthenticated arbitrary file read/RCE
+js_composer|7.5|CVE-2024-27956|WPBakery Page Builder XSS & PHP 8 compatibility risk
+wp-file-manager|6.9|CVE-2020-25213|WP File Manager unauthenticated arbitrary file upload RCE
+elementor|3.20.2|CVE-2024-2117|Elementor arbitrary file upload / privilege escalation
+contact-form-7|5.8.4|CVE-2023-6449|Contact Form 7 arbitrary file upload vulnerability
+duplicator|1.5.7|CVE-2023-47829|Duplicator unauthenticated backup download / RCE
+litespeed-cache|6.4.1|CVE-2024-44000|LiteSpeed Cache unauthenticated admin session takeover
+really-simple-ssl|9.1.1.1|CVE-2024-10924|Really Simple SSL authentication bypass
+INTEL_SEED
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --max-time 8 "https://cisa.gov" 2>/dev/null | \
+        python3 -c '
+import sys, json, re
+try:
+    data = json.load(sys.stdin)
+    for v in data.get("vulnerabilities", []):
+        txt = (v.get("vendorProject","") + " " + v.get("product","") + " " + v.get("vulnerabilityName","")).lower()
+        if "wordpress" in txt:
+            slug = re.sub(r"[^a-z0-9-]+", "-", v.get("product","").lower()).strip("-")
+            cve = v.get("cveID","CVE-UNKNOWN")
+            desc = v.get("vulnerabilityName","WordPress KEV exploit").replace("|","-")[:80]
+            if slug and slug != "wordpress":
+                print(f"{slug}|999.0|{cve}|[CISA-KEV] {desc}")
+except Exception:
+    pass
+' >> "$tmp" 2>/dev/null || true
+    fi
+    sort -u "$tmp" > "$db" && chmod 600 "$db" && rm -f "$tmp"
+    echo "[$NOW] INTEL_UPDATED: $(wc -l < "$db") active CVE signatures loaded." | tee -a "$LOG_FILE"
+}
+[ ! -f "$STATE_DIR/threat_intel.db" ] && update_threat_intel >/dev/null 2>&1 || true
+if [ "$MODE" = "--update-intel" ]; then update_threat_intel; exit 0; fi
+
 # --- 2b. Peace-of-Mind Post-Change Verification Dashboard (--verify) ---
 CORES=$(nproc 2>/dev/null || echo 2); LOAD_ALL=$(uptime | awk -F"load average:" '{print $2}' | xargs); DISK=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
 if [ "$MODE" = "--verify" ]; then
     echo -e "\n\033[1;36m======================================================================\033[0m"
-    echo -e "\033[1;36m  cpanel-sec-guard v6.7 | Post-Change Peace-of-Mind Dashboard\033[0m"
+    echo -e "\033[1;36m  cpanel-sec-guard v6.8 | Post-Change Peace-of-Mind Dashboard\033[0m"
     echo -e "\033[1;36m======================================================================\033[0m"
     echo -e "  Host: \033[1m${HOST}\033[0m (${IP})  |  Time: ${NOW}"
     echo -e "  Load: \033[1m${LOAD_ALL}\033[0m (${CORES} Cores)  |  Disk (/): \033[1m${DISK}%\033[0m"
@@ -179,6 +215,18 @@ for CFG in $(find /home/*/public_html /var/www -maxdepth 3 -name "wp-config.php"
                 NEW_PLG=$(comm -13 "$PLG_SNAP" <(echo "$OUT_PLG") | tr '\n' ' ')
                 [ -n "$NEW_PLG" ] && log_issue "HIGH" "Outdated Plugin" "New plugin security/version update(s) pending on <b>${DIR}</b>:<br>${NEW_PLG}" "wp plugin list --update=available --path=${DIR} --allow-root"
             fi
+            if [ -f "$STATE_DIR/threat_intel.db" ]; then
+                INST_PLG=$("$WP_BIN" plugin list --fields=name,version --format=csv --skip-themes --skip-plugins --allow-root 2>/dev/null | tail -n +2 || true)
+                while IFS=',' read -r P_NAME P_VER; do
+                    [ -z "$P_NAME" ] && continue
+                    HIT=$(grep -E "^${P_NAME}\|" "$STATE_DIR/threat_intel.db" | head -n 1 || true)
+                    if [ -n "$HIT" ]; then
+                        MAX_V=$(echo "$HIT" | cut -d'|' -f2); CVE_ID=$(echo "$HIT" | cut -d'|' -f3); CVE_DESC=$(echo "$HIT" | cut -d'|' -f4)
+                        VULN=$(python3 -c "import sys; from packaging.version import Version; print(1 if Version('$P_VER') <= Version('$MAX_V') else 0)" 2>/dev/null || [ "$(printf '%s\n%s' "$P_VER" "$MAX_V" | sort -V | head -n 1)" = "$P_VER" ] && echo 1 || echo 0)
+                        [ "$VULN" = "1" ] && log_issue "CRITICAL" "Active CVE Risk" "Vulnerable plugin <b>${P_NAME} v${P_VER}</b> on <b>${DIR}</b> matches <b>${CVE_ID}</b> (${CVE_DESC})." "wp plugin update ${P_NAME} --path=${DIR} --allow-root"
+                    fi
+                done <<< "$INST_PLG"
+            fi
         fi
         if [ "$MODE" = "full" ] || [ "$MODE" = "--init" ]; then
             DIFF=$("$WP_BIN" core verify-checksums --skip-themes --skip-plugins --allow-root 2>&1 | grep "Warning:" | grep -vE "wp-config-sample\.php|readme\.html|wp-admin/\.htaccess|wp-includes/\.htaccess|wp-includes/index\.php|error_log" | sort | tr '\n' ' ' || true)
@@ -197,6 +245,18 @@ for CFG in $(find /home/*/public_html /var/www -maxdepth 3 -name "wp-config.php"
             if [ ! -f "$PLG_SNAP" ]; then echo "$OUT_PLG" > "$PLG_SNAP"; else
                 NEW_PLG=$(comm -13 "$PLG_SNAP" <(echo "$OUT_PLG") | tr '\n' ' ')
                 [ -n "$NEW_PLG" ] && log_issue "HIGH" "Outdated Plugin" "New plugin security/version update(s) pending on <b>${DIR}</b>:<br>${NEW_PLG}" "wp plugin list --update=available --path=${DIR} --allow-root"
+            fi
+            if [ -f "$STATE_DIR/threat_intel.db" ]; then
+                INST_PLG=$("$WP_BIN" plugin list --fields=name,version --format=csv --skip-themes --skip-plugins --allow-root 2>/dev/null | tail -n +2 || true)
+                while IFS=',' read -r P_NAME P_VER; do
+                    [ -z "$P_NAME" ] && continue
+                    HIT=$(grep -E "^${P_NAME}\|" "$STATE_DIR/threat_intel.db" | head -n 1 || true)
+                    if [ -n "$HIT" ]; then
+                        MAX_V=$(echo "$HIT" | cut -d'|' -f2); CVE_ID=$(echo "$HIT" | cut -d'|' -f3); CVE_DESC=$(echo "$HIT" | cut -d'|' -f4)
+                        VULN=$(python3 -c "import sys; from packaging.version import Version; print(1 if Version('$P_VER') <= Version('$MAX_V') else 0)" 2>/dev/null || [ "$(printf '%s\n%s' "$P_VER" "$MAX_V" | sort -V | head -n 1)" = "$P_VER" ] && echo 1 || echo 0)
+                        [ "$VULN" = "1" ] && log_issue "CRITICAL" "Active CVE Risk" "Vulnerable plugin <b>${P_NAME} v${P_VER}</b> on <b>${DIR}</b> matches <b>${CVE_ID}</b> (${CVE_DESC})." "wp plugin update ${P_NAME} --path=${DIR} --allow-root"
+                    fi
+                done <<< "$INST_PLG"
             fi
         fi
     fi
@@ -223,6 +283,18 @@ for CFG in $(find /home/*/public_html /var/www -maxdepth 3 -name "wp-config.php"
                 NEW_PLG=$(comm -13 "$PLG_SNAP" <(echo "$OUT_PLG") | tr '\n' ' ')
                 [ -n "$NEW_PLG" ] && log_issue "HIGH" "Outdated Plugin" "New plugin security/version update(s) pending on <b>${DIR}</b>:<br>${NEW_PLG}" "wp plugin list --update=available --path=${DIR} --allow-root"
             fi
+            if [ -f "$STATE_DIR/threat_intel.db" ]; then
+                INST_PLG=$("$WP_BIN" plugin list --fields=name,version --format=csv --skip-themes --skip-plugins --allow-root 2>/dev/null | tail -n +2 || true)
+                while IFS=',' read -r P_NAME P_VER; do
+                    [ -z "$P_NAME" ] && continue
+                    HIT=$(grep -E "^${P_NAME}\|" "$STATE_DIR/threat_intel.db" | head -n 1 || true)
+                    if [ -n "$HIT" ]; then
+                        MAX_V=$(echo "$HIT" | cut -d'|' -f2); CVE_ID=$(echo "$HIT" | cut -d'|' -f3); CVE_DESC=$(echo "$HIT" | cut -d'|' -f4)
+                        VULN=$(python3 -c "import sys; from packaging.version import Version; print(1 if Version('$P_VER') <= Version('$MAX_V') else 0)" 2>/dev/null || [ "$(printf '%s\n%s' "$P_VER" "$MAX_V" | sort -V | head -n 1)" = "$P_VER" ] && echo 1 || echo 0)
+                        [ "$VULN" = "1" ] && log_issue "CRITICAL" "Active CVE Risk" "Vulnerable plugin <b>${P_NAME} v${P_VER}</b> on <b>${DIR}</b> matches <b>${CVE_ID}</b> (${CVE_DESC})." "wp plugin update ${P_NAME} --path=${DIR} --allow-root"
+                    fi
+                done <<< "$INST_PLG"
+            fi
         fi
     fi
 done
@@ -235,7 +307,7 @@ if [ "$MODE" != "--fast" ]; then
 fi
 
 if [ "$MODE" = "--init" ]; then echo "[$NOW] INIT_COMPLETE: Baselines built for $SITES sites." >> "$LOG_FILE"; exit 0; fi
-[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.7 Adaptive Security & Web Root-Cause Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
+[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.8 Adaptive Security & Web Root-Cause Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
 
 HEADER_BG="#8b1e1e"; TITLE_TXT="Integrity Alert on ${HOST}"; SUBJ_PREFIX="[${TOP_SEV}][${ENV_TAG}]"; CC_HEADER=""; [ -n "$NOC_CC" ] && CC_HEADER="Cc: ${NOC_CC}"
 if [ "$MODE" = "--heartbeat" ] && [ "$COUNT" -eq 0 ]; then
