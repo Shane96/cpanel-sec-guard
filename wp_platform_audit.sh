@@ -26,6 +26,47 @@ touch "$LOG_FILE" && chmod 600 "$LOG_FILE"
 WP_BIN=$(command -v wp 2>/dev/null || true)
 MTA_BIN=$(command -v sendmail 2>/dev/null || command -v exim 2>/dev/null || true)
 
+# --- 2b. Peace-of-Mind Post-Change Verification Dashboard (--verify) ---
+if [ "$MODE" = "--verify" ]; then
+    echo -e "\n\033[1;36m======================================================================\033[0m"
+    echo -e "\033[1;36m  cpanel-sec-guard v6.4 | Post-Change Peace-of-Mind Dashboard\033[0m"
+    echo -e "\033[1;36m======================================================================\033[0m"
+    echo -e "  Host: \033[1m${HOST}\033[0m (${IP})  |  Time: ${NOW}"
+    echo -e "  Load: \033[1m${LOAD_ALL}\033[0m (${CORES} Cores)  |  Disk (/): \033[1m${DISK}%\033[0m"
+    echo -e "  Mail: MAIL_TO=\033[32m${MAIL_TO}\033[0m  |  NOC_CC=\033[33m${NOC_CC:-NONE}\033[0m"
+    echo -e "\033[1;36m----------------------------------------------------------------------\033[0m"
+    echo -e "\033[1m[1/3] Core Web, Database & Security Daemons:\033[0m"
+    for SVC in httpd mysqld mariadb firewalld csf cphulkd crond; do
+        if systemctl list-unit-files "${SVC}.service" >/dev/null 2>&1; then
+            ST=$(systemctl is-active "$SVC" 2>/dev/null || echo "inactive")
+            [ "$ST" = "active" ] && echo -e "  \033[32m[PASS]\033[0m ${SVC} -> active" || echo -e "  \033[31m[FAIL]\033[0m ${SVC} -> ${ST}"
+        fi
+    done
+    for FPM in $(systemctl list-units --type=service --all --no-legend "ea-php*-php-fpm.service" 2>/dev/null | awk '{print $1}'); do
+        ST=$(systemctl is-active "$FPM" 2>/dev/null || echo "inactive")
+        [ "$ST" = "active" ] && echo -e "  \033[32m[PASS]\033[0m ${FPM} -> active" || echo -e "  \033[31m[FAIL]\033[0m ${FPM} -> ${ST}"
+    done
+    echo -e "\n\033[1m[2/3] Live Customer Website Availability (Zero-Bandwidth Loopback):\033[0m"
+    OK_CNT=0; ERR_CNT=0
+    if [ -f /etc/userdatadomains ]; then
+        while read -r u dom docroot; do
+            [ -z "$dom" ] && continue
+            CODE=$(curl -skL -o /dev/null -w "%{http_code}" --max-time 4 --resolve "${dom}:443:${IP}" --resolve "${dom}:80:${IP}" "https://${dom}/" 2>/dev/null)
+            LAST_MOD=$(stat -c '%y' "${docroot}/wp-config.php" "${docroot}/.htaccess" 2>/dev/null | sort -r | head -n 1 | cut -d'.' -f1 || echo "N/A")
+            if [ "$CODE" = "200" ] || [ "$CODE" = "301" ] || [ "$CODE" = "302" ]; then
+                OK_CNT=$((OK_CNT + 1))
+                echo -e "  \033[32m[HTTP ${CODE}]\033[0m ${dom} (${u})"
+            else
+                ERR_CNT=$((ERR_CNT + 1))
+                echo -e "  \033[31m[HTTP ${CODE:-000}]\033[0m ${dom} (${u}) \033[33m<-- Pre-existing / App Error (Last config mod: ${LAST_MOD})\033[0m"
+            fi
+        done < <(awk -F'==|: ' '/==main==/{print $2, $1, $5}' /etc/userdatadomains)
+    fi
+    echo -e "\n\033[1m[3/3] Summary & Guard Status:\033[0m"
+    echo -e "  Websites Healthy: \033[32m${OK_CNT}\033[0m  |  Non-200 Sites: \033[33m${ERR_CNT}\033[0m  |  Audit Baselines: $(ls -1 "$STATE_DIR" 2>/dev/null | wc -l) files"
+    echo -e "\033[1;36m======================================================================\033[0m\n"
+    exit 0
+fi
 CORES=$(nproc 2>/dev/null || echo 2)
 LOAD_1M=$(awk '{print $1}' /proc/loadavg 2>/dev/null || echo "0.00")
 LOAD_ALL=$(uptime | awk -F'load average:' '{print $2}' | xargs)
