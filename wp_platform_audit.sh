@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cpanel-sec-guard (wp_platform_audit.sh) - v6.5 Adaptive & Web Root-Cause Edition
+# cpanel-sec-guard (wp_platform_audit.sh) - v6.6 Adaptive & Web Root-Cause Edition
 set -u
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -30,7 +30,7 @@ MTA_BIN=$(command -v sendmail 2>/dev/null || command -v exim 2>/dev/null || true
 CORES=$(nproc 2>/dev/null || echo 2); LOAD_ALL=$(uptime | awk -F"load average:" '{print $2}' | xargs); DISK=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
 if [ "$MODE" = "--verify" ]; then
     echo -e "\n\033[1;36m======================================================================\033[0m"
-    echo -e "\033[1;36m  cpanel-sec-guard v6.5 | Post-Change Peace-of-Mind Dashboard\033[0m"
+    echo -e "\033[1;36m  cpanel-sec-guard v6.6 | Post-Change Peace-of-Mind Dashboard\033[0m"
     echo -e "\033[1;36m======================================================================\033[0m"
     echo -e "  Host: \033[1m${HOST}\033[0m (${IP})  |  Time: ${NOW}"
     echo -e "  Load: \033[1m${LOAD_ALL}\033[0m (${CORES} Cores)  |  Disk (/): \033[1m${DISK}%\033[0m"
@@ -134,6 +134,15 @@ for CFG in $(find /home/*/public_html /var/www -maxdepth 3 -name "wp-config.php"
                 [ -n "$ADDED" ] && log_issue "CRITICAL" "New WP Admin" "New admin on <b>${DIR}</b>:<br>${ADDED}" "wp user list --role=administrator --path=${DIR} --allow-root"
             fi
         fi
+        # Plugin Update / Vulnerability Exposure Baseline (Full / Init Mode)
+        if [ "$MODE" = "full" ] || [ "$MODE" = "--init" ]; then
+            PLG_SNAP="$STATE_DIR/plg${TAG}.snap"
+            OUT_PLG=$("$WP_BIN" plugin list --update=available --fields=name,version,update_version --format=csv --skip-themes --skip-plugins --allow-root 2>/dev/null | tail -n +2 | sort || true)
+            if [ ! -f "$PLG_SNAP" ]; then echo "$OUT_PLG" > "$PLG_SNAP"; else
+                NEW_PLG=$(comm -13 "$PLG_SNAP" <(echo "$OUT_PLG") | tr '\n' ' ')
+                [ -n "$NEW_PLG" ] && log_issue "HIGH" "Outdated Plugin" "New plugin security/version update(s) pending on <b>${DIR}</b>:<br>${NEW_PLG}" "wp plugin list --update=available --path=${DIR} --allow-root"
+            fi
+        fi
         if [ "$MODE" = "full" ] || [ "$MODE" = "--init" ]; then
             DIFF=$("$WP_BIN" core verify-checksums --skip-themes --skip-plugins --allow-root 2>&1 | grep "Warning:" | grep -vE "wp-config-sample\.php|readme\.html|wp-admin/\.htaccess|wp-includes/\.htaccess|wp-includes/index\.php|error_log" | sort | tr '\n' ' ' || true)
             CHK_SIG=$(echo "$DIFF" | sha256sum | awk '{print $1}')
@@ -142,6 +151,15 @@ for CFG in $(find /home/*/public_html /var/www -maxdepth 3 -name "wp-config.php"
                     SHORT_DIFF=$(echo "$DIFF" | head -c 600)
                     log_issue "HIGH" "Core Checksum" "Core mismatch changed in <b>${DIR}</b>:<br>${SHORT_DIFF}..." "wp core verify-checksums --path=${DIR} --allow-root"
                 fi
+            fi
+        fi
+        # Plugin Update / Vulnerability Exposure Baseline (Full / Init Mode)
+        if [ "$MODE" = "full" ] || [ "$MODE" = "--init" ]; then
+            PLG_SNAP="$STATE_DIR/plg${TAG}.snap"
+            OUT_PLG=$("$WP_BIN" plugin list --update=available --fields=name,version,update_version --format=csv --skip-themes --skip-plugins --allow-root 2>/dev/null | tail -n +2 | sort || true)
+            if [ ! -f "$PLG_SNAP" ]; then echo "$OUT_PLG" > "$PLG_SNAP"; else
+                NEW_PLG=$(comm -13 "$PLG_SNAP" <(echo "$OUT_PLG") | tr '\n' ' ')
+                [ -n "$NEW_PLG" ] && log_issue "HIGH" "Outdated Plugin" "New plugin security/version update(s) pending on <b>${DIR}</b>:<br>${NEW_PLG}" "wp plugin list --update=available --path=${DIR} --allow-root"
             fi
         fi
     fi
@@ -160,6 +178,15 @@ for CFG in $(find /home/*/public_html /var/www -maxdepth 3 -name "wp-config.php"
                 log_issue "HIGH" "Web HTTP ${HTTP_CODE}" "Site <b>${DOM}</b> (${ACCT}, ${PHP_VER}) returned HTTP ${HTTP_CODE}.<br><b>Root Cause:</b> ${TRACE}" "sudo -u ${ACCT} ${PHP_BIN} -d display_errors=1 ${DIR}/index.php"
             fi
         fi
+        # Plugin Update / Vulnerability Exposure Baseline (Full / Init Mode)
+        if [ "$MODE" = "full" ] || [ "$MODE" = "--init" ]; then
+            PLG_SNAP="$STATE_DIR/plg${TAG}.snap"
+            OUT_PLG=$("$WP_BIN" plugin list --update=available --fields=name,version,update_version --format=csv --skip-themes --skip-plugins --allow-root 2>/dev/null | tail -n +2 | sort || true)
+            if [ ! -f "$PLG_SNAP" ]; then echo "$OUT_PLG" > "$PLG_SNAP"; else
+                NEW_PLG=$(comm -13 "$PLG_SNAP" <(echo "$OUT_PLG") | tr '\n' ' ')
+                [ -n "$NEW_PLG" ] && log_issue "HIGH" "Outdated Plugin" "New plugin security/version update(s) pending on <b>${DIR}</b>:<br>${NEW_PLG}" "wp plugin list --update=available --path=${DIR} --allow-root"
+            fi
+        fi
     fi
 done
 if [ "$MODE" != "--fast" ]; then
@@ -171,7 +198,7 @@ if [ "$MODE" != "--fast" ]; then
 fi
 
 if [ "$MODE" = "--init" ]; then echo "[$NOW] INIT_COMPLETE: Baselines built for $SITES sites." >> "$LOG_FILE"; exit 0; fi
-[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.5 Adaptive Security & Web Root-Cause Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
+[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.6 Adaptive Security & Web Root-Cause Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
 
 HEADER_BG="#8b1e1e"; TITLE_TXT="Integrity Alert on ${HOST}"; SUBJ_PREFIX="[${TOP_SEV}][${ENV_TAG}]"; CC_HEADER=""; [ -n "$NOC_CC" ] && CC_HEADER="Cc: ${NOC_CC}"
 if [ "$MODE" = "--heartbeat" ] && [ "$COUNT" -eq 0 ]; then
@@ -193,7 +220,16 @@ if [ "$COUNT" -gt 0 ]; then
             echo "To: ${MAIL_TO}"; [ -n "$CC_HEADER" ] && echo "${CC_HEADER}"
             echo "From: Platform Security Monitor <root@${HOST}>"; echo "Subject: ${SUBJ_PREFIX} ${TITLE_TXT} (${IP})"
             echo "MIME-Version: 1.0"; echo "Content-Type: text/html; charset=UTF-8"; echo ""
-            printf '<html><body style="margin:0;padding:20px;background:#f3f4f6;font-family:Segoe UI,Arial,sans-serif;"><div style="max-width:660px;margin:0 auto;background:#fff;border-radius:6px;overflow:hidden;border:1px solid #d1d5db;"><div style="background:%s;color:#fff;padding:15px 20px;"><div style="font-size:11px;letter-spacing:0.8px;opacity:0.85;">PLATFORM SECURITY MONITOR &bull; %s</div><h2 style="margin:4px 0 0;font-size:17px;">%s</h2></div><div style="padding:18px 20px;"><table style="width:100%;background:#f9fafb;border:1px solid #e5e7eb;border-radius:4px;margin-bottom:16px;font-size:12px;" cellpadding="7"><tr><td><b>Host IP:</b> %s</td><td><b>Timestamp:</b> %s</td></tr><tr><td><b>WordPress Sites:</b> %s</td><td><b>Disk / Load:</b> %s%| %s</td></tr></table><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#f3f4f6;text-align:left;"><th style="padding:9px;">Status</th><th style="padding:9px;">Category</th><th style="padding:9px;">Details</th></tr></thead><tbody>%s</tbody></table></div></div></body></html>\n' "$HEADER_BG" "$ENV_TAG" "$TITLE_TXT" "$IP" "$NOW" "$SITES" "$DISK" "$LOAD_ALL" "$ROWS"
+            cat <<HTML
+<html><body style="margin:0;padding:20px;background:#f3f4f6;font-family:Segoe UI,Arial,sans-serif;">
+<div style="max-width:660px;margin:0 auto;background:#fff;border-radius:6px;overflow:hidden;border:1px solid #d1d5db;">
+<div style="background:${HEADER_BG};color:#fff;padding:15px 20px;"><div style="font-size:11px;letter-spacing:0.8px;opacity:0.85;">PLATFORM SECURITY MONITOR &bull; ${ENV_TAG}</div><h2 style="margin:4px 0 0;font-size:17px;">${TITLE_TXT}</h2></div>
+<div style="padding:18px 20px;"><table style="width:100%;background:#f9fafb;border:1px solid #e5e7eb;border-radius:4px;margin-bottom:16px;font-size:12px;" cellpadding="7">
+<tr><td><b>Host IP:</b> ${IP}</td><td><b>Timestamp:</b> ${NOW}</td></tr>
+<tr><td><b>WordPress Sites:</b> ${SITES}</td><td><b>Disk / Load:</b> ${DISK}% | ${LOAD_ALL}</td></tr></table>
+<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#f3f4f6;text-align:left;"><th style="padding:9px;">Status</th><th style="padding:9px;">Category</th><th style="padding:9px;">Details</th></tr></thead><tbody>${ROWS}</tbody></table>
+</div></div></body></html>
+HTML
         } | "$MTA_BIN" -t
     fi
 else
