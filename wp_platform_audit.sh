@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cpanel-sec-guard (wp_platform_audit.sh) - v6.2 Adaptive & Resilient Edition
+# cpanel-sec-guard (wp_platform_audit.sh) - v6.3 Adaptive & Web Root-Cause Edition
 set -u
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -64,7 +64,6 @@ done
 
 BAD_OUT=$(ss -tunp state established 2>/dev/null | grep -E "php|httpd|nobody|www-data" | grep -vE ":(80|443|53|3306|25|465|587)\b" | head -n 5 || true)
 [ -n "$BAD_OUT" ] && log_issue "HIGH" "Outbound Conn" "Unusual outbound connection:<br>${BAD_OUT}" "ss -tunp state established"
-
 SITES=0
 for CFG in $(find /home/*/public_html /var/www -maxdepth 3 -name "wp-config.php" 2>/dev/null); do
     DIR=$(dirname "$CFG"); TAG=$(echo "$DIR" | tr '/' '_'); SITES=$((SITES + 1)); cd "$DIR" || continue
@@ -104,8 +103,23 @@ for CFG in $(find /home/*/public_html /var/www -maxdepth 3 -name "wp-config.php"
             fi
         fi
     fi
+    if { [ "$MODE" = "full" ] || [ "$MODE" = "--dry-run" ]; } && [ -f /etc/userdatadomains ]; then
+        UD_LINE=$(awk -v d="$DIR" -F'==' '$5 == d {print $0; exit}' /etc/userdatadomains 2>/dev/null || true)
+        if [ -n "$UD_LINE" ]; then
+            DOM=$(echo "$UD_LINE" | awk -F': ' '{print $1}'); ACCT=$(echo "$UD_LINE" | awk -F': |==' '{print $2}'); PHP_VER=$(echo "$UD_LINE" | awk -F'==' '{print $10}')
+            BODY_TMP=$(mktemp /tmp/wp_http_XXXXXX.html)
+            HTTP_CODE=$(curl -skL -o "$BODY_TMP" -w "%{http_code}" --max-time 4 --resolve "${DOM}:443:${IP}" --resolve "${DOM}:80:${IP}" "https://${DOM}/" 2>/dev/null || echo "000")
+            CRIT_HIT=$(grep -E "There has been a critical error on your website|Fatal error:|Parse error:" "$BODY_TMP" 2>/dev/null | head -n 1 || true)
+            rm -f "$BODY_TMP"
+            if { [ "$HTTP_CODE" -ge 500 ] 2>/dev/null || [ -n "$CRIT_HIT" ]; } && [ -f "${DIR}/index.php" ]; then
+                PHP_BIN="/opt/cpanel/${PHP_VER}/root/usr/bin/php"; [ ! -x "$PHP_BIN" ] && PHP_BIN=$(command -v php || echo "/usr/bin/php")
+                TRACE=$(timeout 5 sudo -u "$ACCT" "$PHP_BIN" -d display_errors=1 "${DIR}/index.php" 2>&1 | grep -E "Fatal error|Parse error|Uncaught" | sed 's/<[^>]*>//g' | head -n 2 | tr '\n' ' ' | head -c 450 || true)
+                [ -z "$TRACE" ] && TRACE="No CLI stack captured (check ${DIR}/error_log)"
+                log_issue "HIGH" "Web HTTP ${HTTP_CODE}" "Site <b>${DOM}</b> (${ACCT}, ${PHP_VER}) returned HTTP ${HTTP_CODE}.<br><b>Root Cause:</b> ${TRACE}" "sudo -u ${ACCT} ${PHP_BIN} -d display_errors=1 ${DIR}/index.php"
+            fi
+        fi
+    fi
 done
-
 if [ "$MODE" != "--fast" ]; then
     echo "=== Full run ($MODE): $NOW | Sites: $SITES | Load: $LOAD_1M ===" >> "$LOG_FILE"
     for SVC in firewalld csf ufw cphulkd fail2ban; do
@@ -115,7 +129,7 @@ if [ "$MODE" != "--fast" ]; then
 fi
 
 if [ "$MODE" = "--init" ]; then echo "[$NOW] INIT_COMPLETE: Baselines built for $SITES sites." >> "$LOG_FILE"; exit 0; fi
-[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.2 Adaptive Security Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
+[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.3 Adaptive Security & Web Root-Cause Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
 
 HEADER_BG="#8b1e1e"; TITLE_TXT="Integrity Alert on ${HOST}"; SUBJ_PREFIX="[${TOP_SEV}][${ENV_TAG}]"; CC_HEADER=""; [ -n "$NOC_CC" ] && CC_HEADER="Cc: ${NOC_CC}"
 if [ "$MODE" = "--heartbeat" ] && [ "$COUNT" -eq 0 ]; then
@@ -137,7 +151,7 @@ if [ "$COUNT" -gt 0 ]; then
             echo "To: ${MAIL_TO}"; [ -n "$CC_HEADER" ] && echo "${CC_HEADER}"
             echo "From: Platform Security Monitor <root@${HOST}>"; echo "Subject: ${SUBJ_PREFIX} ${TITLE_TXT} (${IP})"
             echo "MIME-Version: 1.0"; echo "Content-Type: text/html; charset=UTF-8"; echo ""
-            echo "<html><body style='margin:0;padding:20px;background:#f3f4f6;font-family:Segoe UI,Arial,sans-serif;'><div style='max-width:660px;margin:0 auto;background:#fff;border-radius:6px;overflow:hidden;border:1px solid #d1d5db;'><div style='background:${HEADER_BG};color:#fff;padding:15px 20px;'><div style='font-size:11px;letter-spacing:0.8px;opacity:0.85;'>PLATFORM SECURITY MONITOR &bull; ${ENV_TAG}</div><h2 style='margin:4px 0 0;font-size:17px;'>${TITLE_TXT}</h2></div><div style='padding:18px 20px;'><table style='width:100%;background:#f9fafb;border:1px solid #e5e7eb;border-radius:4px;margin-bottom:16px;font-size:12px;' cellpadding='7'><tr><td><b>Host IP:</b> ${IP}</td><td><b>Timestamp:</b> ${NOW}</td></tr><tr><td><b>WordPress Sites:</b> ${SITES}</td><td><b>Disk / Load:</b> ${DISK}% | ${LOAD_ALL}</td></tr></table><table style='width:100%;border-collapse:collapse;font-size:12px;'><thead><tr style='background:#f3f4f6;text-align:left;'><th style='padding:9px;'>Status</th><th style='padding:9px;'>Category</th><th style='padding:9px;'>Details</th></tr></thead><tbody>${ROWS}</tbody></table></div></div></body></html>"
+            printf '<html><body style="margin:0;padding:20px;background:#f3f4f6;font-family:Segoe UI,Arial,sans-serif;"><div style="max-width:660px;margin:0 auto;background:#fff;border-radius:6px;overflow:hidden;border:1px solid #d1d5db;"><div style="background:%s;color:#fff;padding:15px 20px;"><div style="font-size:11px;letter-spacing:0.8px;opacity:0.85;">PLATFORM SECURITY MONITOR &bull; %s</div><h2 style="margin:4px 0 0;font-size:17px;">%s</h2></div><div style="padding:18px 20px;"><table style="width:100%;background:#f9fafb;border:1px solid #e5e7eb;border-radius:4px;margin-bottom:16px;font-size:12px;" cellpadding="7"><tr><td><b>Host IP:</b> %s</td><td><b>Timestamp:</b> %s</td></tr><tr><td><b>WordPress Sites:</b> %s</td><td><b>Disk / Load:</b> %s%| %s</td></tr></table><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#f3f4f6;text-align:left;"><th style="padding:9px;">Status</th><th style="padding:9px;">Category</th><th style="padding:9px;">Details</th></tr></thead><tbody>%s</tbody></table></div></div></body></html>\n' "$HEADER_BG" "$ENV_TAG" "$TITLE_TXT" "$IP" "$NOW" "$SITES" "$DISK" "$LOAD_ALL" "$ROWS"
         } | "$MTA_BIN" -t
     fi
 else
