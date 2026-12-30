@@ -101,13 +101,55 @@ if [ "$MODE" = "--update-intel" ]; then update_threat_intel; exit 0; fi
 
 # --- 2b. Peace-of-Mind Post-Change Verification Dashboard (--verify) ---
 CORES=$(nproc 2>/dev/null || echo 2); LOAD_ALL=$(uptime | awk -F"load average:" '{print $2}' | xargs); DISK=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
+calc_security_grade() {
+    SEC_SCORE=0; SEC_NOTES=""
+    # 1. SSH Hardening (20 pts)
+    if grep -qiE "^[[:space:]]*PasswordAuthentication[[:space:]]+no" /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null; then
+        SEC_SCORE=$((SEC_SCORE + 20))
+    else
+        SEC_SCORE=$((SEC_SCORE + 10)); SEC_NOTES+="SSH_PwdAuth_On "
+    fi
+    # 2. Firewall & Brute-Force Guard (20 pts)
+    FW_OK=0; BF_OK=0
+    for svc in firewalld csf ufw; do systemctl is-active --quiet "$svc" 2>/dev/null && FW_OK=1; done
+    for svc in cphulkd fail2ban; do systemctl is-active --quiet "$svc" 2>/dev/null && BF_OK=1; done
+    [ "$FW_OK" -eq 1 ] && SEC_SCORE=$((SEC_SCORE + 10)) || SEC_NOTES+="No_Active_Firewall "
+    [ "$BF_OK" -eq 1 ] && SEC_SCORE=$((SEC_SCORE + 10)) || SEC_NOTES+="No_BruteForce_Guard "
+    # 3. Endpoint Antivirus / EDR (20 pts)
+    EDR_OK=0
+    for svc in imunify360 imunify-antivirus mdatp clamd@scan; do systemctl is-active --quiet "$svc" 2>/dev/null && EDR_OK=1; done
+    pgrep -x "wdavdaemon|rustbolit" >/dev/null 2>&1 && EDR_OK=1
+    [ "$EDR_OK" -eq 1 ] && SEC_SCORE=$((SEC_SCORE + 20)) || SEC_NOTES+="No_EDR_AV "
+    # 4. Critical File Permissions (15 pts)
+    PERM_OK=1
+    [ -n "$(find /home/*/public_html /var/www -maxdepth 2 -name 'wp-config.php' -perm -0002 2>/dev/null)" ] && PERM_OK=0
+    [ "$PERM_OK" -eq 1 ] && SEC_SCORE=$((SEC_SCORE + 15)) || SEC_NOTES+="WorldWritable_wp-config "
+    # 5. Auto Security Patching (15 pts)
+    if grep -qiE "^SECURITY_UPDATES=hourly" /etc/cpupdate.conf 2>/dev/null || systemctl is-active --quiet dnf-automatic.timer 2>/dev/null; then
+        SEC_SCORE=$((SEC_SCORE + 15))
+    else
+        SEC_SCORE=$((SEC_SCORE + 5)); SEC_NOTES+="AutoPatch_Unverified "
+    fi
+    # 6. Pure-Web Port Surface Convergence (10 pts)
+    PORT_DEDUCT=0
+    ss -tuln 2>/dev/null | grep -qE "0\.0\.0\.0:111\b|\[::\]:111\b" && { PORT_DEDUCT=$((PORT_DEDUCT + 5)); SEC_NOTES+="Port111_Exposed "; }
+    ss -tuln 2>/dev/null | grep -qE "0\.0\.0\.0:3306\b|\[::\]:3306\b" && { PORT_DEDUCT=$((PORT_DEDUCT + 5)); SEC_NOTES+="MySQL3306_Wildcard "; }
+    SEC_SCORE=$((SEC_SCORE + 10 - PORT_DEDUCT))
+
+    if [ "$SEC_SCORE" -ge 90 ]; then SEC_GRADE="A+ (Hardened)"
+    elif [ "$SEC_SCORE" -ge 80 ]; then SEC_GRADE="A (Strong)"
+    elif [ "$SEC_SCORE" -ge 70 ]; then SEC_GRADE="B (Moderate)"
+    else SEC_GRADE="C (Needs Hardening)"; fi
+}
 if [ "$MODE" = "--verify" ]; then
+    calc_security_grade
     echo -e "\n\033[1;36m======================================================================\033[0m"
     echo -e "\033[1;36m  cpanel-sec-guard v6.8 | Post-Change Peace-of-Mind Dashboard\033[0m"
     echo -e "\033[1;36m======================================================================\033[0m"
     echo -e "  Host: \033[1m${HOST}\033[0m (${IP})  |  Time: ${NOW}"
     echo -e "  Load: \033[1m${LOAD_ALL}\033[0m (${CORES} Cores)  |  Disk (/): \033[1m${DISK}%\033[0m"
     echo -e "  Mail: MAIL_TO=\033[32m${MAIL_TO}\033[0m  |  NOC_CC=\033[33m${NOC_CC:-NONE}\033[0m"
+    echo -e "  Security Grade: \033[1;32m${SEC_GRADE} (${SEC_SCORE}/100)\033[0m  |  Hints: \033[33m${SEC_NOTES:-None (Optimal)}\033[0m"
     echo -e "\033[1;36m----------------------------------------------------------------------\033[0m"
     echo -e "\033[1m[1/3] Core Web, Database & Security Daemons:\033[0m"
     for SVC in httpd mysqld mariadb firewalld csf cphulkd crond; do
@@ -311,6 +353,7 @@ if [ "$MODE" = "--init" ]; then echo "[$NOW] INIT_COMPLETE: Baselines built for 
 
 HEADER_BG="#8b1e1e"; TITLE_TXT="Integrity Alert on ${HOST}"; SUBJ_PREFIX="[${TOP_SEV}][${ENV_TAG}]"; CC_HEADER=""; [ -n "$NOC_CC" ] && CC_HEADER="Cc: ${NOC_CC}"
 if [ "$MODE" = "--heartbeat" ] && [ "$COUNT" -eq 0 ]; then
+    calc_security_grade
     COUNT=1; HEADER_BG="#065f46"; TITLE_TXT="Weekly Security Heartbeat - ${HOST}"; SUBJ_PREFIX="[HEALTHY][${ENV_TAG}]"; CC_HEADER="X-Heartbeat: true"
     ROWS="<tr><td style='padding:9px;border-bottom:1px solid #e5e7eb;width:90px;'><span style='background:#059669;color:#fff;padding:2px 7px;border-radius:3px;font-size:11px;font-weight:600;'>HEALTHY</span></td><td style='padding:9px;border-bottom:1px solid #e5e7eb;width:140px;font-weight:600;'>Weekly Check</td><td style='padding:9px;border-bottom:1px solid #e5e7eb;font-size:12px;'>Monitor active. All ${SITES} WordPress sites and OS baselines passed checks.</td></tr>"
 fi
