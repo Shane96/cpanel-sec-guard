@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cpanel-sec-guard (wp_platform_audit.sh) - v6.6 Adaptive & Web Root-Cause Edition
+# cpanel-sec-guard (wp_platform_audit.sh) - v6.7 Adaptive & Web Root-Cause Edition
 set -u
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -12,7 +12,44 @@ LOCK_FILE="/var/run/wp_platform_audit.lock"
 ALERT_COOLDOWN=21600
 [ -f "/etc/wp_platform_audit.conf" ] && source "/etc/wp_platform_audit.conf"
 
-MODE="${1:-full}"
+MODE="full"; FILTER_SITE=""; FORCE_RUN=0; LOAD_MULT="1.5"; CLI_TO=""; CLI_NO_CC=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --fast|--init|--dry-run|--heartbeat|--test|--verify|--web-check) MODE="$1"; shift ;;
+        --site) FILTER_SITE="${2:-}"; shift 2 ;;
+        --to) CLI_TO="${2:-}"; shift 2 ;;
+        --no-cc) CLI_NO_CC=1; shift ;;
+        --force) FORCE_RUN=1; shift ;;
+        --load-limit) LOAD_MULT="${2:-1.5}"; shift 2 ;;
+        -h|--help)
+            cat <<HELP
+cpanel-sec-guard (wp_platform_audit.sh) v6.7 - Flexible CLI Usage:
+  wp_platform_audit.sh [MODE] [OPTIONS]
+
+Modes:
+  (default)          Full deep audit (baselines, plugins, checksums, HTTP 500 probe)
+  --fast             Lightweight 15m check (processes, sockets, configs, hidden PHP)
+  --web-check        Daytime HTTP availability & PHP Fatal Error root-cause probe
+  --verify           Color-coded Peace-of-Mind Post-Change Health Dashboard
+  --init             Silently build initial baselines without sending emails
+  --dry-run          Print findings to stdout without altering state or sending mail
+  --heartbeat        Send weekly health digest confirming daemon uptime
+  --test             Dispatch a test alert email
+
+Flexible Options:
+  --site <keyword>   Filter audit/verify to matching account or domain (e.g. istartrading)
+  --to <email>       Override recipient email for this run
+  --no-cc            Suppress NOC_CC header for this run
+  --force            Bypass dynamic load-throttling protection
+  --load-limit <num> Set CPU load multiplier threshold (default: 1.5)
+  -h, --help         Show this help message
+HELP
+            exit 0 ;;
+        *) echo "Unknown option: $1 (use --help)"; exit 1 ;;
+    esac
+done
+[ -n "$CLI_TO" ] && MAIL_TO="$CLI_TO"
+[ "$CLI_NO_CC" -eq 1 ] && NOC_CC=""
 NOW=$(date '+%Y-%m-%d %H:%M:%S %z')
 HOST=$(hostname -f 2>/dev/null || hostname)
 IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -vE '^(127\.|::1|$)' | head -n 1)
@@ -30,7 +67,7 @@ MTA_BIN=$(command -v sendmail 2>/dev/null || command -v exim 2>/dev/null || true
 CORES=$(nproc 2>/dev/null || echo 2); LOAD_ALL=$(uptime | awk -F"load average:" '{print $2}' | xargs); DISK=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
 if [ "$MODE" = "--verify" ]; then
     echo -e "\n\033[1;36m======================================================================\033[0m"
-    echo -e "\033[1;36m  cpanel-sec-guard v6.6 | Post-Change Peace-of-Mind Dashboard\033[0m"
+    echo -e "\033[1;36m  cpanel-sec-guard v6.7 | Post-Change Peace-of-Mind Dashboard\033[0m"
     echo -e "\033[1;36m======================================================================\033[0m"
     echo -e "  Host: \033[1m${HOST}\033[0m (${IP})  |  Time: ${NOW}"
     echo -e "  Load: \033[1m${LOAD_ALL}\033[0m (${CORES} Cores)  |  Disk (/): \033[1m${DISK}%\033[0m"
@@ -51,7 +88,7 @@ if [ "$MODE" = "--verify" ]; then
     OK_CNT=0; ERR_CNT=0
     if [ -f /etc/userdatadomains ]; then
         while read -r u dom docroot; do
-            [ -z "$dom" ] && continue
+            [ -z "$dom" ] && continue; [ -n "$FILTER_SITE" ] && [[ "${u}${dom}${docroot}" != *"$FILTER_SITE"* ]] && continue
             CODE=$(curl -skL -o /dev/null -w "%{http_code}" --max-time 4 --resolve "${dom}:443:${IP}" --resolve "${dom}:80:${IP}" "https://${dom}/" 2>/dev/null)
             LAST_MOD=$(stat -c '%y' "${docroot}/wp-config.php" "${docroot}/.htaccess" 2>/dev/null | sort -r | head -n 1 | cut -d'.' -f1 || echo "N/A")
             if [ "$CODE" = "200" ] || [ "$CODE" = "301" ] || [ "$CODE" = "302" ]; then
@@ -73,8 +110,8 @@ LOAD_1M=$(awk '{print $1}' /proc/loadavg 2>/dev/null || echo "0.00")
 LOAD_ALL=$(uptime | awk -F'load average:' '{print $2}' | xargs)
 DISK=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
 
-OVERLOADED=$(awk -v l="$LOAD_1M" -v c="$CORES" 'BEGIN { print (l > (c * 1.5)) ? 1 : 0 }')
-if [ "$OVERLOADED" -eq 1 ] && [ "$MODE" != "--test" ] && [ "$MODE" != "--dry-run" ]; then
+OVERLOADED=$(awk -v l="$LOAD_1M" -v c="$CORES" -v mult="$LOAD_MULT" 'BEGIN { print (l > (c * mult)) ? 1 : 0 }')
+if [ "$OVERLOADED" -eq 1 ] && [ "$FORCE_RUN" -eq 0 ] && [ "$MODE" != "--test" ] && [ "$MODE" != "--dry-run" ]; then
     echo "[$NOW] THROTTLED: Load ($LOAD_1M) > ${CORES} cores threshold." >> "$LOG_FILE"
     exit 0
 fi
@@ -108,7 +145,7 @@ BAD_OUT=$(ss -tunp state established 2>/dev/null | grep -E "php|httpd|nobody|www
 [ -n "$BAD_OUT" ] && log_issue "HIGH" "Outbound Conn" "Unusual outbound connection:<br>${BAD_OUT}" "ss -tunp state established"
 SITES=0
 for CFG in $(find /home/*/public_html /var/www -maxdepth 3 -name "wp-config.php" 2>/dev/null); do
-    DIR=$(dirname "$CFG"); TAG=$(echo "$DIR" | tr '/' '_'); SITES=$((SITES + 1)); cd "$DIR" || continue
+    DIR=$(dirname "$CFG"); TAG=$(echo "$DIR" | tr '/' '_'); [ -n "$FILTER_SITE" ] && [[ "$DIR" != *"$FILTER_SITE"* ]] && continue; SITES=$((SITES + 1)); cd "$DIR" || continue
     if [ -d "wp-content/uploads" ]; then
         UPL_SNAP="$STATE_DIR/upl${TAG}.snap"
         CUR_UPL=$(find wp-content/uploads -type f \( -name "*.php*" -o -name "*.phtml" -o -name "*.sh" \) ! -name "index.php" 2>/dev/null | sort)
@@ -198,7 +235,7 @@ if [ "$MODE" != "--fast" ]; then
 fi
 
 if [ "$MODE" = "--init" ]; then echo "[$NOW] INIT_COMPLETE: Baselines built for $SITES sites." >> "$LOG_FILE"; exit 0; fi
-[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.6 Adaptive Security & Web Root-Cause Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
+[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.7 Adaptive Security & Web Root-Cause Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
 
 HEADER_BG="#8b1e1e"; TITLE_TXT="Integrity Alert on ${HOST}"; SUBJ_PREFIX="[${TOP_SEV}][${ENV_TAG}]"; CC_HEADER=""; [ -n "$NOC_CC" ] && CC_HEADER="Cc: ${NOC_CC}"
 if [ "$MODE" = "--heartbeat" ] && [ "$COUNT" -eq 0 ]; then
