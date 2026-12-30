@@ -27,6 +27,7 @@ WP_BIN=$(command -v wp 2>/dev/null || true)
 MTA_BIN=$(command -v sendmail 2>/dev/null || command -v exim 2>/dev/null || true)
 
 # --- 2b. Peace-of-Mind Post-Change Verification Dashboard (--verify) ---
+CORES=$(nproc 2>/dev/null || echo 2); LOAD_ALL=$(uptime | awk -F"load average:" '{print $2}' | xargs); DISK=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
 if [ "$MODE" = "--verify" ]; then
     echo -e "\n\033[1;36m======================================================================\033[0m"
     echo -e "\033[1;36m  cpanel-sec-guard v6.4 | Post-Change Peace-of-Mind Dashboard\033[0m"
