@@ -41,3 +41,16 @@ chmod 700 /usr/local/sbin/wp_platform_audit.sh
 
 ## Security & Sanitization Note
 All IP addresses, hostnames, and email addresses in this public repository have been sanitized to RFC 5737 documentation ranges (203.0.113.0/24) and generic placeholders.
+
+## Quick Maintenance Cheatsheet
+
+```bash
+# 1. Unlock script before manual upgrade or editing
+chattr -i /usr/local/sbin/wp_platform_audit.sh
+
+# 2. Refresh baselines after intentional changes & verify health
+/usr/local/sbin/wp_platform_audit.sh --init && /usr/local/sbin/wp_platform_audit.sh --verify
+
+# 3. Re-lock main executable against tampering
+chattr +i /usr/local/sbin/wp_platform_audit.sh
+```
