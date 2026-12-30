@@ -7,6 +7,7 @@ MAIL_TO="soc-alerts@example.com"
 NOC_CC="soc-alerts@example.com"
 LOG_FILE="/var/log/wp_platform_audit.log"
 STATE_DIR="/var/lib/wp_platform_audit"
+mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
 QUAR_DIR="/root/quarantine"
 MODE="${1:-full}"
 NOW=$(date "+%Y-%m-%d %H:%M:%S %Z")
@@ -45,11 +46,12 @@ SITES=0
 for CFG in $(find /home/*/public_html -maxdepth 3 -name "wp-config.php" 2>/dev/null); do
     DIR=$(dirname "$CFG"); TAG=$(echo "$DIR" | tr '/' '_'); SITES=$((SITES + 1)); cd "$DIR" || continue
 
-    for F in $(find wp-content/uploads -type f \( -name "*.php*" -o -name "*.phtml" -o -name "*.sh" \) ! -name "index.php" 2>/dev/null); do
-        DEST="$QUAR_DIR/$(basename "$F").$(date +%s).quar"
-        mv "$F" "$DEST" && chmod 000 "$DEST"
-        log_issue "MITIGATED" "Auto-Quarantined" "Moved rogue file <b>${DIR}/${F}</b> to quarantine." "ls -la ${QUAR_DIR}"
-    done
+    UPL_SNAP="$STATE_DIR/upl${TAG}.snap"
+    CUR_UPL=$(find wp-content/uploads -type f \( -name "*.php*" -o -name "*.phtml" -o -name "*.sh" \) ! -name "index.php" 2>/dev/null | sort)
+    if [ ! -f "$UPL_SNAP" ]; then echo "$CUR_UPL" > "$UPL_SNAP"; else
+        NEW_UPL=$(comm -13 "$UPL_SNAP" <(echo "$CUR_UPL") | tr '\n' ' ')
+        [ -n "$NEW_UPL" ] && log_issue "HIGH" "New Upload Script" "New PHP/SH file(s) in <b>${DIR}/wp-content/uploads</b>:<br>${NEW_UPL}" "ls -la ${DIR}/wp-content/uploads"
+    fi
 
     DOT_PHP=$(find . -maxdepth 4 -type f -name ".*.php*" 2>/dev/null | tr '\n' ' ')
     [ -n "$DOT_PHP" ] && log_issue "CRITICAL" "Hidden PHP File" "Dot-prefixed PHP file(s) in <b>${DIR}</b>:<br>${DOT_PHP}" "ls -la ${DIR}"
@@ -70,8 +72,14 @@ for CFG in $(find /home/*/public_html -maxdepth 3 -name "wp-config.php" 2>/dev/n
     fi
 
     if [ "$MODE" != "--fast" ]; then
-        DIFF=$(wp core verify-checksums --skip-themes --skip-plugins --allow-root 2>&1 | grep "Warning:" | grep -vE "wp-config-sample.php|readme.html|wp-admin/\.htaccess|wp-includes/\.htaccess|wp-includes/index\.php" | tr '\n' ' ')
-        [ -n "$DIFF" ] && log_issue "HIGH" "Core Checksum" "Core file mismatch in <b>${DIR}</b>:<br>${DIFF}" "wp core verify-checksums --path=${DIR} --allow-root"
+        DIFF=$(wp core verify-checksums --skip-themes --skip-plugins --allow-root 2>&1 | grep "Warning:" | grep -vE "wp-config-sample.php|readme.html|wp-admin/\.htaccess|wp-includes/\.htaccess|wp-includes/index\.php|error_log" | sort | tr '\n' ' ')
+        CHK_SIG=$(echo "$DIFF" | sha256sum | awk '{print $1}')
+        if [ ! -f "$STATE_DIR/chk${TAG}.sha256" ]; then echo "$CHK_SIG" > "$STATE_DIR/chk${TAG}.sha256"; else
+            if [ "$CHK_SIG" != "$(cat "$STATE_DIR/chk${TAG}.sha256")" ] && [ -n "$DIFF" ]; then
+                SHORT_DIFF=$(echo "$DIFF" | head -c 600)
+                log_issue "HIGH" "Core Checksum" "Core file mismatch changed in <b>${DIR}</b>:<br>${SHORT_DIFF}..." "wp core verify-checksums --path=${DIR} --allow-root"
+            fi
+        fi
     fi
 done
 
