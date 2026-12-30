@@ -1,0 +1,7 @@
+*.log
+*.tmp
+*.bak
+*.state
+.env
+.DS_Store
+Thumbs.db
