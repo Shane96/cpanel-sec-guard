@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cpanel-sec-guard (wp_platform_audit.sh) - v6.3 Adaptive & Web Root-Cause Edition
+# cpanel-sec-guard (wp_platform_audit.sh) - v6.4 Adaptive & Web Root-Cause Edition
 set -u
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -129,7 +129,7 @@ if [ "$MODE" != "--fast" ]; then
 fi
 
 if [ "$MODE" = "--init" ]; then echo "[$NOW] INIT_COMPLETE: Baselines built for $SITES sites." >> "$LOG_FILE"; exit 0; fi
-[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.3 Adaptive Security & Web Root-Cause Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
+[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.4 Adaptive Security & Web Root-Cause Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
 
 HEADER_BG="#8b1e1e"; TITLE_TXT="Integrity Alert on ${HOST}"; SUBJ_PREFIX="[${TOP_SEV}][${ENV_TAG}]"; CC_HEADER=""; [ -n "$NOC_CC" ] && CC_HEADER="Cc: ${NOC_CC}"
 if [ "$MODE" = "--heartbeat" ] && [ "$COUNT" -eq 0 ]; then
