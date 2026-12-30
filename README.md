@@ -7,7 +7,7 @@
   - --fast: High-frequency (15-minute) rapid check for critical tampering and high-risk vulnerabilities.
   - **Full Audit**: Deep daily scan across cPanel document roots (/home/*/public_html), WordPress core/plugin versions, and permissions.
   - --heartbeat: Scheduled weekly health digest confirming the audit engine is active.
-- **Zero External Dependencies**: Uses standard Linux utilities (ash, wk, grep, ind, curl, exim).
+- **Zero External Dependencies**: Uses standard Linux utilities (bash, awk, grep, find, curl, exim).
 
 ## Architecture Flow
 
