@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cpanel-sec-guard (wp_platform_audit.sh) - v6.4 Adaptive & Web Root-Cause Edition
+# cpanel-sec-guard (wp_platform_audit.sh) - v6.5 Adaptive & Web Root-Cause Edition
 set -u
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -30,7 +30,7 @@ MTA_BIN=$(command -v sendmail 2>/dev/null || command -v exim 2>/dev/null || true
 CORES=$(nproc 2>/dev/null || echo 2); LOAD_ALL=$(uptime | awk -F"load average:" '{print $2}' | xargs); DISK=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
 if [ "$MODE" = "--verify" ]; then
     echo -e "\n\033[1;36m======================================================================\033[0m"
-    echo -e "\033[1;36m  cpanel-sec-guard v6.4 | Post-Change Peace-of-Mind Dashboard\033[0m"
+    echo -e "\033[1;36m  cpanel-sec-guard v6.5 | Post-Change Peace-of-Mind Dashboard\033[0m"
     echo -e "\033[1;36m======================================================================\033[0m"
     echo -e "  Host: \033[1m${HOST}\033[0m (${IP})  |  Time: ${NOW}"
     echo -e "  Load: \033[1m${LOAD_ALL}\033[0m (${CORES} Cores)  |  Disk (/): \033[1m${DISK}%\033[0m"
@@ -145,7 +145,7 @@ for CFG in $(find /home/*/public_html /var/www -maxdepth 3 -name "wp-config.php"
             fi
         fi
     fi
-    if { [ "$MODE" = "full" ] || [ "$MODE" = "--dry-run" ]; } && [ -f /etc/userdatadomains ]; then
+    if { [ "$MODE" = "full" ] || [ "$MODE" = "--dry-run" ] || [ "$MODE" = "--web-check" ]; } && [ -f /etc/userdatadomains ]; then
         UD_LINE=$(awk -v d="$DIR" -F'==' '$5 == d {print $0; exit}' /etc/userdatadomains 2>/dev/null || true)
         if [ -n "$UD_LINE" ]; then
             DOM=$(echo "$UD_LINE" | awk -F': ' '{print $1}'); ACCT=$(echo "$UD_LINE" | awk -F': |==' '{print $2}'); PHP_VER=$(echo "$UD_LINE" | awk -F'==' '{print $10}')
@@ -171,7 +171,7 @@ if [ "$MODE" != "--fast" ]; then
 fi
 
 if [ "$MODE" = "--init" ]; then echo "[$NOW] INIT_COMPLETE: Baselines built for $SITES sites." >> "$LOG_FILE"; exit 0; fi
-[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.4 Adaptive Security & Web Root-Cause Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
+[ "$MODE" = "--test" ] && log_issue "HIGH" "Test Alert" "v6.5 Adaptive Security & Web Root-Cause Monitor test from <b>${HOST}</b>." "tail -n 20 ${LOG_FILE}"
 
 HEADER_BG="#8b1e1e"; TITLE_TXT="Integrity Alert on ${HOST}"; SUBJ_PREFIX="[${TOP_SEV}][${ENV_TAG}]"; CC_HEADER=""; [ -n "$NOC_CC" ] && CC_HEADER="Cc: ${NOC_CC}"
 if [ "$MODE" = "--heartbeat" ] && [ "$COUNT" -eq 0 ]; then
